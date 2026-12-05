@@ -69,4 +69,4 @@ jobs:
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
-          args: ${{ matrix.args }} --config {"bundle":{"createUpdaterArtifacts":true}}
+          args: ${{ matrix.args }} --config src-tauri/tauri.release.conf.json
