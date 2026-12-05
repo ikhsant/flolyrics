@@ -9,8 +9,8 @@ import {
   type TrackSettings,
 } from "./api";
 import { PlaybackClock } from "./clock";
-import { effectivePosition, findLineIndex, parseLrc, type ParsedLrc } from "./lrc";
-import { looksJapanese, toRomaji } from "./romaji";
+import { effectivePosition, parseLrc, stableLineIndex, type ParsedLrc } from "./lrc";
+import { looksJapanese, prefetchRomaji, romajiCached, toRomaji } from "./romaji";
 import { checkForUpdate, installUpdate, type UpdateState } from "./updater";
 import { listen } from "@tauri-apps/api/event";
 
@@ -113,26 +113,58 @@ export function startOverlay(root: HTMLElement): void {
     elNext.textContent = "";
   }
 
-  /** Tampilkan baris sekarang + berikutnya sesuai mode romaji. */
-  async function renderRomaji(cur: string, next: string, nextSuffix: string) {
+  /**
+   * Tampilkan baris sekarang + berikutnya sesuai mode romaji. Jika romaji sudah ada di
+   * cache, langsung dipakai (tanpa kedip). Jika belum, teks Jepang tetap tampil lalu
+   * diganti saat konversi selesai.
+   */
+  function renderLines(cur: string, next: string, nextSuffix: string) {
     const seq = ++romajiSeq;
-    elRomaji.textContent = "";
-    if (!romajiEnabled() || !cur) return;
-    try {
-      if (romajiMode === "below") {
-        const r = await toRomaji(cur);
-        if (seq === romajiSeq) elRomaji.textContent = r === cur ? "" : r;
-      } else {
-        const [rc, rn] = await Promise.all([toRomaji(cur), next ? toRomaji(next) : Promise.resolve("")]);
-        if (seq !== romajiSeq) return;
-        elCurrent.textContent = rc || "♪";
-        elNext.textContent = rn + nextSuffix;
-      }
-    } catch (e) {
-      console.error("romaji", e);
-      if (seq === romajiSeq) elRomaji.textContent = "(kamus romaji gagal dimuat)";
+    const on = romajiEnabled() && cur !== "";
+    const rc = on ? romajiCached(cur) : undefined;
+    const rn = on && next ? romajiCached(next) : undefined;
+
+    if (on && romajiMode === "only") {
+      elCurrent.textContent = (rc ?? cur) || "♪";
+      elNext.textContent = (rn ?? next) + nextSuffix;
+      elRomaji.textContent = "";
+    } else {
+      elCurrent.textContent = cur || "♪";
+      elNext.textContent = next + nextSuffix;
+      elRomaji.textContent = on && rc !== undefined && rc !== cur ? rc : "";
     }
+    if (!on || (rc !== undefined && (romajiMode === "below" || !next || rn !== undefined))) return;
+
+    void (async () => {
+      try {
+        const [c, n] = await Promise.all([toRomaji(cur), romajiMode === "only" && next ? toRomaji(next) : ""]);
+        if (seq !== romajiSeq) return;
+        if (romajiMode === "only") {
+          elCurrent.textContent = c || "♪";
+          if (next) elNext.textContent = n + nextSuffix;
+        } else {
+          elRomaji.textContent = c === cur ? "" : c;
+        }
+      } catch (e) {
+        console.error("romaji", e);
+        if (seq === romajiSeq) elRomaji.textContent = "(kamus romaji gagal dimuat)";
+      }
+    })();
   }
+
+  function startPrefetch() {
+    const ly = st.lyrics;
+    if (!ly || !st.japanese || romajiMode === "off") return;
+    const mySeq = lookupSeq;
+    void prefetchRomaji(
+      ly.lines.map((l) => l.text),
+      () => mySeq !== lookupSeq,
+    ).catch((e) => console.error("romaji prefetch", e));
+  }
+
+  /** Baris terakhir yang tampil (bertahan walau lastIndex di-reset untuk re-render). */
+  let stableIdx = -1;
+  let shownIdx = -2;
 
   function tick() {
     requestAnimationFrame(tick);
@@ -141,7 +173,9 @@ export function startOverlay(root: HTMLElement): void {
     const pos = clock.positionAt(performance.now());
     let idx: number;
     if (ly.synced) {
-      idx = findLineIndex(ly.lines, effectivePosition(pos, ly.offsetMs, st.settings.offsetMs));
+      const prev = st.lastIndex >= 0 ? st.lastIndex : stableIdx;
+      idx = stableLineIndex(ly.lines, effectivePosition(pos, ly.offsetMs, st.settings.offsetMs), prev);
+      stableIdx = idx;
     } else {
       // Lirik belum tersinkron: perkiraan kasar berdasarkan proporsi durasi.
       const dur = st.media.query.durationMs || 0;
@@ -153,14 +187,17 @@ export function startOverlay(root: HTMLElement): void {
     let nextIdx = idx + 1;
     while (nextIdx < ly.lines.length && ly.lines[nextIdx].text === "") nextIdx++;
     const next = nextIdx < ly.lines.length ? ly.lines[nextIdx].text : "";
+    const changed = idx !== shownIdx;
+    shownIdx = idx;
     elCurrent.classList.remove("status");
-    elCurrent.textContent = cur || "♪";
     const nextSuffix = ly.synced ? "" : "  (belum tersinkron)";
-    elNext.textContent = next + nextSuffix;
-    elCurrent.classList.remove("pop");
-    void elCurrent.offsetWidth; // restart animasi
-    elCurrent.classList.add("pop");
-    void renderRomaji(cur, next, nextSuffix);
+    renderLines(cur, next, nextSuffix);
+    if (changed) {
+      // Animasi hanya saat baris benar-benar berganti (bukan saat re-render).
+      elCurrent.classList.remove("pop");
+      void elCurrent.offsetWidth;
+      elCurrent.classList.add("pop");
+    }
   }
 
   async function loadLyrics(q: TrackQuery, forceOnline = false) {
@@ -175,8 +212,11 @@ export function startOverlay(root: HTMLElement): void {
       st.settings = settings;
       if (res.status === "found") {
         st.lyrics = parseLrc(res.text);
+        stableIdx = -1;
+        shownIdx = -2;
         st.source = res.source === "custom" ? "custom" : res.source === "cache" ? "cache" : "online";
         st.japanese = looksJapanese(res.text);
+        startPrefetch();
         if (st.lyrics.lines.length === 0) showStatus("File lirik kosong. Buka editor (✎) untuk mengisi.");
         else st.lastIndex = -2;
       } else {
@@ -191,9 +231,11 @@ export function startOverlay(root: HTMLElement): void {
     renderMeta();
   }
 
+  let prevTrackId: string | null = null;
   function onMedia(p: MediaPayload | null) {
     st.media = p;
     if (!p) {
+      prevTrackId = null;
       st.query = null;
       st.lyrics = null;
       st.source = "";
@@ -202,12 +244,18 @@ export function startOverlay(root: HTMLElement): void {
       showStatus(waitingText());
       return;
     }
+    const sameTrack = prevTrackId === p.trackId;
+    prevTrackId = p.trackId;
     clock.update(
       { positionMs: p.positionMs, playing: p.playing, capturedAtMs: p.capturedAtMs, durationMs: p.query.durationMs },
       Date.now(),
       performance.now(),
+      sameTrack,
     );
-    st.lastIndex = -2;
+    if (!sameTrack) {
+      stableIdx = -1;
+      st.lastIndex = -2;
+    }
     if (!sameQuery(st.query, p.query) || st.query?.durationMs !== p.query.durationMs) {
       st.query = p.query;
       renderMeta();
@@ -220,6 +268,7 @@ export function startOverlay(root: HTMLElement): void {
     if (!st.query) return;
     st.settings = { ...st.settings, offsetMs: st.settings.offsetMs + delta };
     st.lastIndex = -2;
+    stableIdx = -1; // offset sengaja diubah: baris boleh mundur
     renderMeta();
     const q = st.query;
     const s = st.settings;
@@ -290,6 +339,7 @@ export function startOverlay(root: HTMLElement): void {
   const onRomajiMode = (m: RomajiMode) => {
     romajiMode = m;
     st.lastIndex = -2;
+    startPrefetch();
     renderMeta();
     if (st.japanese && m !== "off") flash(`${ROMAJI_LABEL[m]} (memuat kamus pertama kali bisa beberapa detik)`);
     else if (!st.japanese && st.media) flash(`${ROMAJI_LABEL[m]} (berlaku untuk lirik Jepang)`);

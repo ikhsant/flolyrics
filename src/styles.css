@@ -70,12 +70,12 @@ body.locked .toolbar { visibility: hidden; }
 }
 .line.current { font-size: calc(30px * var(--font-scale)); font-weight: 700; }
 .line.current.status { white-space: pre-line; font-size: calc(16px * var(--font-scale)); font-weight: 500; opacity: 0.85; }
-.line.current.pop { animation: pop 0.25s ease-out; }
+.line.current.pop { animation: pop 0.22s ease-out; }
 .line.romaji { font-size: calc(17px * var(--font-scale)); color: #f5d0fe; min-height: 0.5em; }
 .line.next { font-size: calc(16px * var(--font-scale)); opacity: 0.6; margin-top: 4px; }
 
 @keyframes pop {
-  from { opacity: 0.3; transform: translateY(6px); }
+  from { opacity: 0.75; transform: translateY(4px); }
   to { opacity: 1; transform: none; }
 }
 

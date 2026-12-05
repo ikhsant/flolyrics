@@ -1,6 +1,6 @@
 [package]
 name = "floating-lyric"
-version = "0.1.1"
+version = "0.1.2"
 description = "Lirik mengambang (floating lyrics) yang tersinkron dengan media yang sedang diputar"
 authors = ["ikhsant"]
 edition = "2021"

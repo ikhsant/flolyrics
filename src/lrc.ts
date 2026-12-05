@@ -103,6 +103,24 @@ export function findLineIndex(lines: readonly LrcLine[], positionMs: number): nu
   return ans;
 }
 
+/**
+ * Seperti findLineIndex, tetapi tidak mundur ke baris sebelumnya karena jitter kecil.
+ * Baris hanya mundur jika posisi turun lebih dari `toleranceMs` sebelum awal baris
+ * yang sedang tampil (artinya pengguna benar-benar seek ke belakang).
+ */
+export function stableLineIndex(
+  lines: readonly LrcLine[],
+  positionMs: number,
+  prevIndex: number,
+  toleranceMs = 1500,
+): number {
+  const idx = findLineIndex(lines, positionMs);
+  if (prevIndex >= 0 && prevIndex < lines.length && idx < prevIndex) {
+    if (positionMs >= lines[prevIndex].timeMs - toleranceMs) return prevIndex;
+  }
+  return idx;
+}
+
 /** Posisi efektif untuk mencari baris: posisi lagu + [offset:] + offset pengguna. */
 export function effectivePosition(positionMs: number, lrcOffsetMs: number, userOffsetMs: number): number {
   return positionMs + lrcOffsetMs + userOffsetMs;

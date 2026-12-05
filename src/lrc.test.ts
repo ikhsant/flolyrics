@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  stableLineIndex,
   effectivePosition,
   findLineIndex,
   formatTimeTag,
@@ -106,5 +107,20 @@ describe("serialize & helpers", () => {
     expect(stripTimestamps("[00:01.00]a\n[00:02.00]b")).toBe("a\nb");
     expect(linesForTapSync("a\n\n b \n[00:03.00]c")).toEqual(["a", "b", "c"]);
     expect(linesForTapSync("[ar:X]\n[00:01.00]a\nb\n[offset:+100]")).toEqual(["a", "b"]);
+  });
+});
+
+describe("stableLineIndex", () => {
+  const lines = parseLrc("[00:01.00]a\n[00:05.00]b\n[00:10.00]c").lines;
+  it("does not flicker back on small jitter", () => {
+    expect(stableLineIndex(lines, 5000, -1)).toBe(1);
+    expect(stableLineIndex(lines, 4800, 1)).toBe(1); // jitter 200ms
+    expect(stableLineIndex(lines, 3600, 1)).toBe(1); // masih dalam toleransi
+  });
+  it("goes back on a real backwards seek and forward normally", () => {
+    expect(stableLineIndex(lines, 2000, 1)).toBe(0);
+    expect(stableLineIndex(lines, 10_000, 1)).toBe(2);
+    expect(stableLineIndex(lines, 500, 0)).toBe(0); // 500ms sebelum baris a: tetap
+    expect(stableLineIndex(lines, 0, 0, 200)).toBe(-1);
   });
 });

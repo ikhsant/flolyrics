@@ -65,3 +65,21 @@ export async function toRomaji(line: string): Promise<string> {
   cache.set(line, clean);
   return clean;
 }
+
+/** Hasil romaji yang sudah ada di cache (sinkron), atau undefined. */
+export function romajiCached(line: string): string | undefined {
+  if (!needsRomaji(line)) return line;
+  return cache.get(line);
+}
+
+/**
+ * Konversi semua baris di latar belakang agar saat baris berganti romaji sudah siap
+ * (tidak ada kedip teks Jepang → romaji). `isStale` menghentikan jika lagu sudah berganti.
+ */
+export async function prefetchRomaji(lines: readonly string[], isStale: () => boolean): Promise<void> {
+  for (const l of lines) {
+    if (isStale()) return;
+    if (!needsRomaji(l) || cache.has(l)) continue;
+    await toRomaji(l);
+  }
+}
