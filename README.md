@@ -28,7 +28,8 @@ OS Media Session (Windows SMTC / macOS Spotify+Music)
 - **Kunci click-through**: klik tembus ke aplikasi di belakangnya. Buka kunci lewat **Ctrl+Shift+L** atau **menu tray**.
 - **Editor**: tempel lirik, **tap-sync** (tekan Spasi tiap baris mulai), offset `[offset:]`, cari manual di LRCLIB,
   simpan ke `custom/`, "Reset ke versi online".
-- **Romaji** (opsional) untuk lirik Jepang memakai Kuroshiro. Kamus (~18 MB) hanya dimuat saat dibutuhkan.
+- **Romaji** untuk lirik Jepang (Kuroshiro), 3 mode: mati, Jepang + romaji, atau hanya romaji. Bisa diganti
+  dari tombol *Romaji* di overlay, menu tray, atau `Ctrl+Shift+R`; pilihan tersimpan. Kamus (~18 MB) hanya dimuat saat dibutuhkan.
 
 ## Shortcut global
 
@@ -38,6 +39,7 @@ OS Media Session (Windows SMTC / macOS Spotify+Music)
 | `Ctrl+Shift+H` | Tampilkan / sembunyikan overlay |
 | `Ctrl+Shift+E` | Buka editor lirik |
 | `Ctrl+Shift+←` / `→` | Offset lirik −0,5 / +0,5 dtk |
+| `Ctrl+Shift+R` | Ganti mode romaji: mati → Jepang + romaji → hanya romaji |
 
 Semua juga tersedia di ikon tray.
 

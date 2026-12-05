@@ -38,7 +38,11 @@ export interface TrackSettings {
   romaji?: boolean | null;
 }
 
+export type RomajiMode = "off" | "below" | "only";
+
 export const api = {
+  getRomajiMode: () => invoke<RomajiMode>("get_romaji_mode"),
+  setRomajiMode: (mode: RomajiMode) => invoke<void>("set_romaji_mode", { mode }),
   getMediaState: () => invoke<MediaPayload | null>("get_media_state"),
   getMediaError: () => invoke<string | null>("get_media_error"),
   lookupLyrics: (query: TrackQuery, forceOnline = false) =>
@@ -60,6 +64,8 @@ export const events = {
     listen<MediaPayload | null>("media-update", (e) => cb(e.payload)),
   onMediaStatus: (cb: (error: string | null) => void): Promise<UnlistenFn> =>
     listen<string | null>("media-status", (e) => cb(e.payload)),
+  onRomajiMode: (cb: (mode: RomajiMode) => void): Promise<UnlistenFn> =>
+    listen<RomajiMode>("romaji-mode-changed", (e) => cb(e.payload)),
   onLyricsChanged: (cb: (q: TrackQuery) => void): Promise<UnlistenFn> =>
     listen<TrackQuery>("lyrics-changed", (e) => cb(e.payload)),
   onSettingsChanged: (cb: (q: TrackQuery, s: TrackSettings) => void): Promise<UnlistenFn> =>

@@ -1,12 +1,25 @@
 // Mode Overlay: teks lirik mengambang + kontrol saat hover.
-import { api, events, sameQuery, type MediaPayload, type TrackQuery, type TrackSettings } from "./api";
+import {
+  api,
+  events,
+  sameQuery,
+  type MediaPayload,
+  type RomajiMode,
+  type TrackQuery,
+  type TrackSettings,
+} from "./api";
 import { PlaybackClock } from "./clock";
 import { effectivePosition, findLineIndex, parseLrc, type ParsedLrc } from "./lrc";
 import { looksJapanese, toRomaji } from "./romaji";
 import { checkForUpdate, installUpdate, type UpdateState } from "./updater";
 import { listen } from "@tauri-apps/api/event";
 
-const ROMAJI_DEFAULT_KEY = "fl.romajiDefault";
+const ROMAJI_LABEL: Record<RomajiMode, string> = {
+  off: "Romaji: mati",
+  below: "Romaji: + Jepang",
+  only: "Romaji: saja",
+};
+const ROMAJI_NEXT: Record<RomajiMode, RomajiMode> = { off: "below", below: "only", only: "off" };
 const FONT_KEY = "fl.fontScale";
 
 interface OverlayState {
@@ -32,7 +45,7 @@ export function startOverlay(root: HTMLElement): void {
         <button data-act="earlier" title="Lirik terlalu cepat: mundurkan 0,5 dtk (Ctrl+Shift+←)">−0.5s</button>
         <span class="offset" title="Offset lagu ini"></span>
         <button data-act="later" title="Lirik terlambat: majukan 0,5 dtk (Ctrl+Shift+→)">+0.5s</button>
-        <button data-act="romaji" title="Tampilkan romaji (lirik Jepang)">ロ</button>
+        <button data-act="romaji" title="Ganti mode romaji: mati → Jepang + romaji → hanya romaji (Ctrl+Shift+R)">Romaji</button>
         <button data-act="smaller" title="Perkecil teks">A−</button>
         <button data-act="bigger" title="Perbesar teks">A+</button>
         <button data-act="refresh" title="Cari ulang lirik online">⟳</button>
@@ -78,15 +91,16 @@ export function startOverlay(root: HTMLElement): void {
   const applyFont = () => document.documentElement.style.setProperty("--font-scale", String(fontScale));
   applyFont();
 
-  const romajiEnabled = () =>
-    st.japanese && (st.settings.romaji ?? localStorage.getItem(ROMAJI_DEFAULT_KEY) === "1");
+  let romajiMode: RomajiMode = "off";
+  const romajiEnabled = () => st.japanese && romajiMode !== "off";
 
   function renderMeta() {
     const q = st.query;
     elTrack.textContent = q ? `${q.artist ? q.artist + " — " : ""}${q.title}${st.source ? `  ·  ${st.source}` : ""}` : "";
     const o = st.settings.offsetMs;
     elOffset.textContent = `${o > 0 ? "+" : ""}${(o / 1000).toFixed(1)}s`;
-    btnRomaji.classList.toggle("active", romajiEnabled());
+    btnRomaji.textContent = ROMAJI_LABEL[romajiMode];
+    btnRomaji.classList.toggle("active", romajiMode !== "off");
     btnRomaji.style.display = st.japanese ? "" : "none";
   }
 
@@ -99,18 +113,24 @@ export function startOverlay(root: HTMLElement): void {
     elNext.textContent = "";
   }
 
-  async function renderRomaji(line: string) {
+  /** Tampilkan baris sekarang + berikutnya sesuai mode romaji. */
+  async function renderRomaji(cur: string, next: string, nextSuffix: string) {
     const seq = ++romajiSeq;
-    if (!romajiEnabled() || !line) {
-      elRomaji.textContent = "";
-      return;
-    }
+    elRomaji.textContent = "";
+    if (!romajiEnabled() || !cur) return;
     try {
-      const r = await toRomaji(line);
-      if (seq === romajiSeq) elRomaji.textContent = r === line ? "" : r;
+      if (romajiMode === "below") {
+        const r = await toRomaji(cur);
+        if (seq === romajiSeq) elRomaji.textContent = r === cur ? "" : r;
+      } else {
+        const [rc, rn] = await Promise.all([toRomaji(cur), next ? toRomaji(next) : Promise.resolve("")]);
+        if (seq !== romajiSeq) return;
+        elCurrent.textContent = rc || "♪";
+        elNext.textContent = rn + nextSuffix;
+      }
     } catch (e) {
       console.error("romaji", e);
-      if (seq === romajiSeq) elRomaji.textContent = "(romaji gagal dimuat)";
+      if (seq === romajiSeq) elRomaji.textContent = "(kamus romaji gagal dimuat)";
     }
   }
 
@@ -135,11 +155,12 @@ export function startOverlay(root: HTMLElement): void {
     const next = nextIdx < ly.lines.length ? ly.lines[nextIdx].text : "";
     elCurrent.classList.remove("status");
     elCurrent.textContent = cur || "♪";
-    elNext.textContent = ly.synced ? next : `${next}  (belum tersinkron)`;
+    const nextSuffix = ly.synced ? "" : "  (belum tersinkron)";
+    elNext.textContent = next + nextSuffix;
     elCurrent.classList.remove("pop");
     void elCurrent.offsetWidth; // restart animasi
     elCurrent.classList.add("pop");
-    void renderRomaji(cur);
+    void renderRomaji(cur, next, nextSuffix);
   }
 
   async function loadLyrics(q: TrackQuery, forceOnline = false) {
@@ -216,16 +237,9 @@ export function startOverlay(root: HTMLElement): void {
       case "later":
         changeOffset(500);
         break;
-      case "romaji": {
-        if (!st.query) return;
-        const next = !romajiEnabled();
-        localStorage.setItem(ROMAJI_DEFAULT_KEY, next ? "1" : "0");
-        st.settings = { ...st.settings, romaji: next };
-        st.lastIndex = -2;
-        renderMeta();
-        await api.saveTrackSettings(st.query, st.settings).catch(console.error);
+      case "romaji":
+        await api.setRomajiMode(ROMAJI_NEXT[romajiMode]).catch(console.error);
         break;
-      }
       case "smaller":
         fontScale = Math.max(0.5, +(fontScale - 0.1).toFixed(2));
         localStorage.setItem(FONT_KEY, String(fontScale));
@@ -273,6 +287,18 @@ export function startOverlay(root: HTMLElement): void {
     document.body.classList.toggle("locked", locked);
   });
   void events.onOffsetNudge((d) => changeOffset(d));
+  const onRomajiMode = (m: RomajiMode) => {
+    romajiMode = m;
+    st.lastIndex = -2;
+    renderMeta();
+    if (st.japanese && m !== "off") flash(`${ROMAJI_LABEL[m]} (memuat kamus pertama kali bisa beberapa detik)`);
+    else if (!st.japanese && st.media) flash(`${ROMAJI_LABEL[m]} (berlaku untuk lirik Jepang)`);
+  };
+  void events.onRomajiMode(onRomajiMode);
+  void api.getRomajiMode().then((m) => {
+    romajiMode = m;
+    renderMeta();
+  });
 
   void api.getLocked().then((l) => {
     st.locked = l;

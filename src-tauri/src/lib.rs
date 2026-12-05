@@ -6,15 +6,64 @@ pub mod media;
 pub mod store;
 
 use media::MediaPayload;
+use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use store::{LookupOutcome, LyricStore, TrackQuery, TrackSettings};
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 const OVERLAY: &str = "overlay";
 const EDITOR: &str = "editor";
+
+/// Mode romaji untuk lirik Jepang.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RomajiMode {
+    /// Tidak ada romaji.
+    #[default]
+    Off,
+    /// Teks Jepang + romaji di bawahnya.
+    Below,
+    /// Hanya romaji (teks Jepang diganti).
+    Only,
+}
+
+impl RomajiMode {
+    fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Below,
+            Self::Below => Self::Only,
+            Self::Only => Self::Off,
+        }
+    }
+}
+
+/// Setting global aplikasi (disimpan di `config.json` di folder app data).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct AppConfig {
+    romaji_mode: RomajiMode,
+}
+
+impl AppConfig {
+    fn load(path: &std::path::Path) -> Self {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+    fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        std::fs::write(path, serde_json::to_string_pretty(self).unwrap_or_default())
+    }
+}
+
+struct RomajiItems {
+    off: CheckMenuItem<Wry>,
+    below: CheckMenuItem<Wry>,
+    only: CheckMenuItem<Wry>,
+}
 
 struct AppState {
     store: LyricStore,
@@ -23,6 +72,9 @@ struct AppState {
     media_error: Mutex<Option<String>>,
     locked: Mutex<bool>,
     lock_item: Mutex<Option<CheckMenuItem<Wry>>>,
+    config: Mutex<AppConfig>,
+    config_path: std::path::PathBuf,
+    romaji_items: Mutex<Option<RomajiItems>>,
 }
 
 type CmdResult<T> = Result<T, String>;
@@ -120,6 +172,20 @@ fn get_locked(state: tauri::State<'_, AppState>) -> bool {
 }
 
 #[tauri::command]
+fn get_romaji_mode(state: tauri::State<'_, AppState>) -> RomajiMode {
+    state
+        .config
+        .lock()
+        .map(|c| c.romaji_mode)
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn set_romaji_mode(app: AppHandle, mode: RomajiMode) -> CmdResult<()> {
+    apply_romaji_mode(&app, mode)
+}
+
+#[tauri::command]
 fn open_editor(app: AppHandle) -> CmdResult<()> {
     show_editor(&app)
 }
@@ -144,6 +210,39 @@ fn apply_lock(app: &AppHandle, locked: bool) -> CmdResult<()> {
     }
     let _ = app.emit("lock-changed", locked);
     Ok(())
+}
+
+fn apply_romaji_mode(app: &AppHandle, mode: RomajiMode) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    if let Ok(mut c) = state.config.lock() {
+        c.romaji_mode = mode;
+        c.save(&state.config_path).map_err(err)?;
+    }
+    if let Some(items) = state
+        .romaji_items
+        .lock()
+        .ok()
+        .as_ref()
+        .and_then(|i| i.as_ref())
+    {
+        let _ = items.off.set_checked(mode == RomajiMode::Off);
+        let _ = items.below.set_checked(mode == RomajiMode::Below);
+        let _ = items.only.set_checked(mode == RomajiMode::Only);
+    }
+    let _ = app.emit("romaji-mode-changed", mode);
+    Ok(())
+}
+
+fn cycle_romaji(app: &AppHandle) {
+    let cur = app
+        .state::<AppState>()
+        .config
+        .lock()
+        .map(|c| c.romaji_mode)
+        .unwrap_or_default();
+    if let Err(e) = apply_romaji_mode(app, cur.next()) {
+        log::error!("romaji mode: {e}");
+    }
 }
 
 fn toggle_lock(app: &AppHandle) {
@@ -230,11 +329,56 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let quit = MenuItem::with_id(app, "quit", "Keluar", true, None::<&str>)?;
+    let mode = app
+        .state::<AppState>()
+        .config
+        .lock()
+        .map(|c| c.romaji_mode)
+        .unwrap_or_default();
+    let r_off = CheckMenuItem::with_id(
+        app,
+        "romaji-off",
+        "Mati",
+        true,
+        mode == RomajiMode::Off,
+        None::<&str>,
+    )?;
+    let r_below = CheckMenuItem::with_id(
+        app,
+        "romaji-below",
+        "Jepang + romaji",
+        true,
+        mode == RomajiMode::Below,
+        None::<&str>,
+    )?;
+    let r_only = CheckMenuItem::with_id(
+        app,
+        "romaji-only",
+        "Hanya romaji",
+        true,
+        mode == RomajiMode::Only,
+        None::<&str>,
+    )?;
+    let romaji = Submenu::with_items(
+        app,
+        "Romaji (lirik Jepang)",
+        true,
+        &[&r_off, &r_below, &r_only],
+    )?;
+    if let Ok(mut slot) = app.state::<AppState>().romaji_items.lock() {
+        *slot = Some(RomajiItems {
+            off: r_off.clone(),
+            below: r_below.clone(),
+            only: r_only.clone(),
+        });
+    }
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(
         app,
-        &[&lock, &show, &sep1, &editor, &folder, &update, &sep2, &quit],
+        &[
+            &lock, &show, &romaji, &sep1, &editor, &folder, &update, &sep2, &quit,
+        ],
     )?;
 
     if let Ok(mut slot) = app.state::<AppState>().lock_item.lock() {
@@ -247,6 +391,15 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "lock" => toggle_lock(app),
+            "romaji-off" => {
+                let _ = apply_romaji_mode(app, RomajiMode::Off);
+            }
+            "romaji-below" => {
+                let _ = apply_romaji_mode(app, RomajiMode::Below);
+            }
+            "romaji-only" => {
+                let _ = apply_romaji_mode(app, RomajiMode::Only);
+            }
             "toggle" => toggle_overlay_visible(app),
             "editor" => {
                 if let Err(e) = show_editor(app) {
@@ -284,6 +437,7 @@ fn setup_shortcuts(app: &tauri::App) -> tauri::Result<()> {
     let editor = Shortcut::new(Some(mods), Code::KeyE);
     let earlier = Shortcut::new(Some(mods), Code::ArrowLeft);
     let later = Shortcut::new(Some(mods), Code::ArrowRight);
+    let romaji = Shortcut::new(Some(mods), Code::KeyR);
 
     app.handle().plugin(
         tauri_plugin_global_shortcut::Builder::new()
@@ -297,6 +451,8 @@ fn setup_shortcuts(app: &tauri::App) -> tauri::Result<()> {
                     toggle_overlay_visible(app);
                 } else if sc == &editor {
                     let _ = show_editor(app);
+                } else if sc == &romaji {
+                    cycle_romaji(app);
                 } else if sc == &earlier {
                     let _ = app.emit("offset-nudge", -500i64);
                 } else if sc == &later {
@@ -305,7 +461,7 @@ fn setup_shortcuts(app: &tauri::App) -> tauri::Result<()> {
             })
             .build(),
     )?;
-    for sc in [lock, toggle, editor, earlier, later] {
+    for sc in [lock, toggle, editor, earlier, later, romaji] {
         // Shortcut bisa saja sudah dipakai app lain: jangan sampai app gagal start.
         if let Err(e) = app.global_shortcut().register(sc) {
             log::warn!("gagal mendaftarkan shortcut {sc:?}: {e}");
@@ -322,7 +478,11 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
-            let root = app.path().app_data_dir()?.join("lyrics");
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            let config_path = data_dir.join("config.json");
+            let config = AppConfig::load(&config_path);
+            let root = data_dir.join("lyrics");
             let store = LyricStore::new(&root)?;
             let client = lrclib::LrcLibClient::new().map_err(std::io::Error::other)?;
             app.manage(AppState {
@@ -332,6 +492,9 @@ pub fn run() {
                 media_error: Mutex::new(None),
                 locked: Mutex::new(false),
                 lock_item: Mutex::new(None),
+                config: Mutex::new(config),
+                config_path,
+                romaji_items: Mutex::new(None),
             });
 
             setup_tray(app)?;
@@ -368,8 +531,41 @@ pub fn run() {
             set_locked,
             get_locked,
             open_editor,
+            get_romaji_mode,
+            set_romaji_mode,
             open_lyrics_folder,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Floating Lyric");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn romaji_mode_cycles_and_serializes() {
+        assert_eq!(RomajiMode::Off.next(), RomajiMode::Below);
+        assert_eq!(RomajiMode::Below.next(), RomajiMode::Only);
+        assert_eq!(RomajiMode::Only.next(), RomajiMode::Off);
+        assert_eq!(
+            serde_json::to_string(&RomajiMode::Below).unwrap(),
+            "\"below\""
+        );
+    }
+
+    #[test]
+    fn config_roundtrip_and_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.json");
+        assert_eq!(AppConfig::load(&p).romaji_mode, RomajiMode::Off);
+        AppConfig {
+            romaji_mode: RomajiMode::Only,
+        }
+        .save(&p)
+        .unwrap();
+        assert_eq!(AppConfig::load(&p).romaji_mode, RomajiMode::Only);
+        std::fs::write(&p, "{}").unwrap();
+        assert_eq!(AppConfig::load(&p).romaji_mode, RomajiMode::Off);
+    }
 }

@@ -13,6 +13,7 @@ use regex::Regex;
 const JUNK_KEYWORDS: &[&str] = &[
     "official",
     "music video",
+    "music clip",
     "video",
     "mv",
     "m/v",
