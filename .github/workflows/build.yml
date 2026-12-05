@@ -12,7 +12,7 @@ jobs:
         include:
           - os: macos-latest
             name: macos-universal-dmg
-            args: --target universal-apple-darwin --bundles dmg
+            args: --target universal-apple-darwin --bundles app,dmg
             path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           - os: windows-latest
             name: windows-installer

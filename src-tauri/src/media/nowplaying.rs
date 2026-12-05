@@ -74,10 +74,6 @@ impl NowPlayingState {
         }
     }
 
-    pub fn clear(&mut self) {
-        self.data.clear();
-    }
-
     fn num(&self, keys: &[&str]) -> Option<f64> {
         keys.iter()
             .find_map(|k| self.data.get(*k).and_then(Value::as_f64))

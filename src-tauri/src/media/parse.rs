@@ -45,6 +45,7 @@ pub fn parse_tab_line(line: &str) -> Option<MediaSnapshot> {
 }
 
 /// playerctl memberi durasi & posisi dalam mikrodetik.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn parse_playerctl_line(line: &str) -> Option<MediaSnapshot> {
     let f: Vec<&str> = line.trim_end_matches(['\r', '\n']).split('\t').collect();
     if f.len() < 6 {
