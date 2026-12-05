@@ -1,0 +1,272 @@
+// Mode Overlay: teks lirik mengambang + kontrol saat hover.
+import { api, events, sameQuery, type MediaPayload, type TrackQuery, type TrackSettings } from "./api";
+import { PlaybackClock } from "./clock";
+import { effectivePosition, findLineIndex, parseLrc, type ParsedLrc } from "./lrc";
+import { looksJapanese, toRomaji } from "./romaji";
+
+const ROMAJI_DEFAULT_KEY = "fl.romajiDefault";
+const FONT_KEY = "fl.fontScale";
+
+interface OverlayState {
+  media: MediaPayload | null;
+  query: TrackQuery | null;
+  lyrics: ParsedLrc | null;
+  source: string;
+  settings: TrackSettings;
+  locked: boolean;
+  status: string;
+  lastIndex: number;
+  japanese: boolean;
+}
+
+export function startOverlay(root: HTMLElement): void {
+  document.body.classList.add("overlay-mode");
+  root.innerHTML = `
+    <div class="overlay">
+      <div class="toolbar" data-tauri-drag-region>
+        <span class="grip" data-tauri-drag-region title="Geser untuk memindahkan">⠿</span>
+        <span class="track" data-tauri-drag-region></span>
+        <span class="spacer" data-tauri-drag-region></span>
+        <button data-act="earlier" title="Lirik terlalu cepat: mundurkan 0,5 dtk (Ctrl+Shift+←)">−0.5s</button>
+        <span class="offset" title="Offset lagu ini"></span>
+        <button data-act="later" title="Lirik terlambat: majukan 0,5 dtk (Ctrl+Shift+→)">+0.5s</button>
+        <button data-act="romaji" title="Tampilkan romaji (lirik Jepang)">ロ</button>
+        <button data-act="smaller" title="Perkecil teks">A−</button>
+        <button data-act="bigger" title="Perbesar teks">A+</button>
+        <button data-act="refresh" title="Cari ulang lirik online">⟳</button>
+        <button data-act="editor" title="Editor lirik (Ctrl+Shift+E)">✎</button>
+        <button data-act="lock" title="Kunci (click-through). Buka kunci: Ctrl+Shift+L atau menu tray">🔒</button>
+      </div>
+      <div class="lyrics">
+        <div class="line current"></div>
+        <div class="line romaji"></div>
+        <div class="line next"></div>
+      </div>
+    </div>`;
+
+  const $ = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
+  const elTrack = $<HTMLSpanElement>(".track");
+  const elOffset = $<HTMLSpanElement>(".offset");
+  const elCurrent = $<HTMLDivElement>(".current");
+  const elRomaji = $<HTMLDivElement>(".romaji");
+  const elNext = $<HTMLDivElement>(".next");
+  const btnRomaji = $<HTMLButtonElement>('[data-act="romaji"]');
+
+  const clock = new PlaybackClock();
+  const st: OverlayState = {
+    media: null,
+    query: null,
+    lyrics: null,
+    source: "",
+    settings: { offsetMs: 0 },
+    locked: false,
+    status: "Menunggu lagu diputar…",
+    lastIndex: -2,
+    japanese: false,
+  };
+  let lookupSeq = 0;
+  let romajiSeq = 0;
+
+  let fontScale = Number(localStorage.getItem(FONT_KEY) || "1") || 1;
+  const applyFont = () => document.documentElement.style.setProperty("--font-scale", String(fontScale));
+  applyFont();
+
+  const romajiEnabled = () =>
+    st.japanese && (st.settings.romaji ?? localStorage.getItem(ROMAJI_DEFAULT_KEY) === "1");
+
+  function renderMeta() {
+    const q = st.query;
+    elTrack.textContent = q ? `${q.artist ? q.artist + " — " : ""}${q.title}${st.source ? `  ·  ${st.source}` : ""}` : "";
+    const o = st.settings.offsetMs;
+    elOffset.textContent = `${o > 0 ? "+" : ""}${(o / 1000).toFixed(1)}s`;
+    btnRomaji.classList.toggle("active", romajiEnabled());
+    btnRomaji.style.display = st.japanese ? "" : "none";
+  }
+
+  function showStatus(text: string) {
+    st.status = text;
+    st.lastIndex = -2;
+    elCurrent.textContent = text;
+    elCurrent.classList.add("status");
+    elRomaji.textContent = "";
+    elNext.textContent = "";
+  }
+
+  async function renderRomaji(line: string) {
+    const seq = ++romajiSeq;
+    if (!romajiEnabled() || !line) {
+      elRomaji.textContent = "";
+      return;
+    }
+    try {
+      const r = await toRomaji(line);
+      if (seq === romajiSeq) elRomaji.textContent = r === line ? "" : r;
+    } catch (e) {
+      console.error("romaji", e);
+      if (seq === romajiSeq) elRomaji.textContent = "(romaji gagal dimuat)";
+    }
+  }
+
+  function tick() {
+    requestAnimationFrame(tick);
+    const ly = st.lyrics;
+    if (!st.media || !ly || ly.lines.length === 0) return;
+    const pos = clock.positionAt(performance.now());
+    let idx: number;
+    if (ly.synced) {
+      idx = findLineIndex(ly.lines, effectivePosition(pos, ly.offsetMs, st.settings.offsetMs));
+    } else {
+      // Lirik belum tersinkron: perkiraan kasar berdasarkan proporsi durasi.
+      const dur = st.media.query.durationMs || 0;
+      idx = dur > 0 ? Math.min(ly.lines.length - 1, Math.floor((pos / dur) * ly.lines.length)) : 0;
+    }
+    if (idx === st.lastIndex) return;
+    st.lastIndex = idx;
+    const cur = idx >= 0 ? ly.lines[idx].text : "♪";
+    let nextIdx = idx + 1;
+    while (nextIdx < ly.lines.length && ly.lines[nextIdx].text === "") nextIdx++;
+    const next = nextIdx < ly.lines.length ? ly.lines[nextIdx].text : "";
+    elCurrent.classList.remove("status");
+    elCurrent.textContent = cur || "♪";
+    elNext.textContent = ly.synced ? next : `${next}  (belum tersinkron)`;
+    elCurrent.classList.remove("pop");
+    void elCurrent.offsetWidth; // restart animasi
+    elCurrent.classList.add("pop");
+    void renderRomaji(cur);
+  }
+
+  async function loadLyrics(q: TrackQuery, forceOnline = false) {
+    const seq = ++lookupSeq;
+    st.lyrics = null;
+    st.source = "";
+    st.japanese = false;
+    showStatus(forceOnline ? "Mencari ulang lirik online…" : "Mencari lirik…");
+    try {
+      const [res, settings] = await Promise.all([api.lookupLyrics(q, forceOnline), api.getTrackSettings(q)]);
+      if (seq !== lookupSeq) return;
+      st.settings = settings;
+      if (res.status === "found") {
+        st.lyrics = parseLrc(res.text);
+        st.source = res.source === "custom" ? "custom" : res.source === "cache" ? "cache" : "online";
+        st.japanese = looksJapanese(res.text);
+        if (st.lyrics.lines.length === 0) showStatus("File lirik kosong. Buka editor (✎) untuk mengisi.");
+        else st.lastIndex = -2;
+      } else {
+        const days = Math.ceil(res.retryAfterSecs / 86400);
+        showStatus(`Lirik tidak ditemukan. Tambahkan lewat editor (✎). Cek online lagi dalam ${days} hari.`);
+      }
+    } catch (e) {
+      if (seq !== lookupSeq) return;
+      console.error(e);
+      showStatus(`Gagal memuat lirik: ${String(e)}`);
+    }
+    renderMeta();
+  }
+
+  function onMedia(p: MediaPayload | null) {
+    st.media = p;
+    if (!p) {
+      st.query = null;
+      st.lyrics = null;
+      st.source = "";
+      lookupSeq++;
+      renderMeta();
+      showStatus("Menunggu lagu diputar…");
+      return;
+    }
+    clock.update(
+      { positionMs: p.positionMs, playing: p.playing, capturedAtMs: p.capturedAtMs, durationMs: p.query.durationMs },
+      Date.now(),
+      performance.now(),
+    );
+    st.lastIndex = -2;
+    if (!sameQuery(st.query, p.query) || st.query?.durationMs !== p.query.durationMs) {
+      st.query = p.query;
+      renderMeta();
+      void loadLyrics(p.query);
+    }
+  }
+
+  let saveTimer: number | undefined;
+  function changeOffset(delta: number) {
+    if (!st.query) return;
+    st.settings = { ...st.settings, offsetMs: st.settings.offsetMs + delta };
+    st.lastIndex = -2;
+    renderMeta();
+    const q = st.query;
+    const s = st.settings;
+    window.clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => void api.saveTrackSettings(q, s).catch(console.error), 600);
+  }
+
+  root.querySelector(".toolbar")!.addEventListener("click", async (ev) => {
+    const btn = (ev.target as HTMLElement).closest("button");
+    if (!btn) return;
+    switch (btn.dataset.act) {
+      case "earlier":
+        changeOffset(-500);
+        break;
+      case "later":
+        changeOffset(500);
+        break;
+      case "romaji": {
+        if (!st.query) return;
+        const next = !romajiEnabled();
+        localStorage.setItem(ROMAJI_DEFAULT_KEY, next ? "1" : "0");
+        st.settings = { ...st.settings, romaji: next };
+        st.lastIndex = -2;
+        renderMeta();
+        await api.saveTrackSettings(st.query, st.settings).catch(console.error);
+        break;
+      }
+      case "smaller":
+        fontScale = Math.max(0.5, +(fontScale - 0.1).toFixed(2));
+        localStorage.setItem(FONT_KEY, String(fontScale));
+        applyFont();
+        break;
+      case "bigger":
+        fontScale = Math.min(3, +(fontScale + 0.1).toFixed(2));
+        localStorage.setItem(FONT_KEY, String(fontScale));
+        applyFont();
+        break;
+      case "refresh":
+        if (st.query) await loadLyrics(st.query, true);
+        break;
+      case "editor":
+        await api.openEditor().catch(console.error);
+        break;
+      case "lock":
+        await api.setLocked(true).catch(console.error);
+        break;
+    }
+  });
+
+  void events.onMedia(onMedia);
+  void events.onLyricsChanged((q) => {
+    if (st.query && sameQuery(q, st.query)) void loadLyrics(st.query);
+  });
+  void events.onSettingsChanged((q, s) => {
+    if (st.query && sameQuery(q, st.query)) {
+      st.settings = s;
+      st.lastIndex = -2;
+      renderMeta();
+    }
+  });
+  void events.onLockChanged((locked) => {
+    st.locked = locked;
+    document.body.classList.toggle("locked", locked);
+  });
+  void events.onOffsetNudge((d) => changeOffset(d));
+
+  void api.getLocked().then((l) => {
+    st.locked = l;
+    document.body.classList.toggle("locked", l);
+  });
+  void api.getMediaState().then((p) => {
+    if (p && !st.media) onMedia(p);
+  });
+
+  renderMeta();
+  showStatus(st.status);
+  requestAnimationFrame(tick);
+}
