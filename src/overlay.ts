@@ -3,6 +3,8 @@ import { api, events, sameQuery, type MediaPayload, type TrackQuery, type TrackS
 import { PlaybackClock } from "./clock";
 import { effectivePosition, findLineIndex, parseLrc, type ParsedLrc } from "./lrc";
 import { looksJapanese, toRomaji } from "./romaji";
+import { checkForUpdate, installUpdate, type UpdateState } from "./updater";
+import { listen } from "@tauri-apps/api/event";
 
 const ROMAJI_DEFAULT_KEY = "fl.romajiDefault";
 const FONT_KEY = "fl.fontScale";
@@ -35,6 +37,7 @@ export function startOverlay(root: HTMLElement): void {
         <button data-act="bigger" title="Perbesar teks">A+</button>
         <button data-act="refresh" title="Cari ulang lirik online">⟳</button>
         <button data-act="editor" title="Editor lirik (Ctrl+Shift+E)">✎</button>
+        <button data-act="update" class="update hidden" title="Pasang versi baru lalu restart">⬆ Update</button>
         <button data-act="lock" title="Kunci (click-through). Buka kunci: Ctrl+Shift+L atau menu tray">🔒</button>
       </div>
       <div class="lyrics">
@@ -51,6 +54,7 @@ export function startOverlay(root: HTMLElement): void {
   const elRomaji = $<HTMLDivElement>(".romaji");
   const elNext = $<HTMLDivElement>(".next");
   const btnRomaji = $<HTMLButtonElement>('[data-act="romaji"]');
+  const btnUpdate = $<HTMLButtonElement>('[data-act="update"]');
 
   const clock = new PlaybackClock();
   const st: OverlayState = {
@@ -241,6 +245,9 @@ export function startOverlay(root: HTMLElement): void {
       case "lock":
         await api.setLocked(true).catch(console.error);
         break;
+      case "update":
+        if (updateState.kind === "available") await installUpdate(renderUpdate);
+        break;
     }
   });
 
@@ -274,6 +281,41 @@ export function startOverlay(root: HTMLElement): void {
   void api.getMediaState().then((p) => {
     if (p && !st.media) onMedia(p);
   });
+
+  // ------------------------------------------------------------ auto-update
+  let updateState: UpdateState = { kind: "idle" };
+  let flashTimer: number | undefined;
+  function flash(text: string) {
+    // Tampilkan pesan sebentar di baris "next" tanpa mengganggu lirik.
+    elNext.textContent = text;
+    window.clearTimeout(flashTimer);
+    flashTimer = window.setTimeout(() => (st.lastIndex = -2), 6000);
+  }
+  function renderUpdate(s: UpdateState) {
+    updateState = s;
+    btnUpdate.classList.toggle("hidden", !(s.kind === "available" || s.kind === "downloading"));
+    if (s.kind === "available") {
+      btnUpdate.textContent = `⬆ Update ${s.version}`;
+      btnUpdate.title = s.notes ? `Versi ${s.version}:\n${s.notes}` : `Pasang versi ${s.version} lalu restart`;
+    } else if (s.kind === "downloading") {
+      btnUpdate.textContent = s.percent === null ? "Mengunduh…" : `Mengunduh ${s.percent}%`;
+    }
+  }
+  async function runUpdateCheck(manual: boolean) {
+    if (updateState.kind === "downloading") return;
+    if (manual) flash("Mengecek update…");
+    const s = await checkForUpdate();
+    renderUpdate(s);
+    if (s.kind === "available") flash(`Versi baru ${s.version} tersedia. Klik ⬆ Update di toolbar.`);
+    else if (manual && s.kind === "none") flash("Anda sudah memakai versi terbaru.");
+    else if (s.kind === "error") {
+      console.warn("update check:", s.message);
+      if (manual) flash(`Gagal cek update: ${s.message}`);
+    }
+  }
+  void listen("check-update", () => void runUpdateCheck(true));
+  window.setTimeout(() => void runUpdateCheck(false), 5000);
+  window.setInterval(() => void runUpdateCheck(false), 6 * 60 * 60 * 1000);
 
   renderMeta();
   showStatus(st.status);

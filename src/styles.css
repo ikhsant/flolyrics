@@ -47,6 +47,8 @@ body.locked .toolbar { visibility: hidden; }
   cursor: pointer;
 }
 .toolbar button:hover { background: rgba(255, 255, 255, 0.28); }
+.toolbar button.hidden { display: none; }
+.toolbar button.update { background: #22c55e; color: #052e16; font-weight: 700; }
 .toolbar button.active { background: var(--accent); color: #111; }
 
 .lyrics {

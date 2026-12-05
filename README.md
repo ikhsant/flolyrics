@@ -71,6 +71,26 @@ npm run tauri dev    # mode pengembangan
 npm run tauri build  # installer di src-tauri/target/release/bundle/
 ```
 
+## Rilis & auto-update
+
+Aplikasi mengecek update 5 detik setelah dibuka (lalu tiap 6 jam, atau lewat tray → *Cek update*).
+Jika ada versi baru, tombol **⬆ Update** muncul di toolbar overlay.
+
+Satu kali saja, tambahkan dua secret di GitHub (Settings → Secrets and variables → Actions):
+`TAURI_SIGNING_PRIVATE_KEY` (isi file kunci privat updater) dan `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+Simpan juga cadangan kunci itu di tempat aman: tanpa kunci yang sama, versi lama tidak bisa update.
+
+Merilis versi baru:
+
+```bash
+node scripts/bump-version.mjs 0.2.0
+git commit -am "v0.2.0" && git tag v0.2.0 && git push --follow-tags
+```
+
+Workflow *Release* membuat GitHub Release berisi `.dmg`, installer Windows, dan `latest.json`.
+Updater mengambil `https://github.com/ikhsant/flolyrics/releases/latest/download/latest.json`,
+jadi repo (atau setidaknya release-nya) harus publik.
+
 ## Pengujian
 
 ```bash

@@ -2,12 +2,17 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Izin untuk jendela overlay dan editor",
-  "windows": ["overlay", "editor"],
+  "windows": [
+    "overlay",
+    "editor"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
     "core:window:allow-set-size",
     "core:window:allow-hide",
-    "core:window:allow-show"
+    "core:window:allow-show",
+    "updater:default",
+    "process:allow-restart"
   ]
 }

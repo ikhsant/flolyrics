@@ -1,0 +1,72 @@
+name: Release
+
+# Jalankan dengan push tag, mis.:  git tag v0.2.0 && git push origin v0.2.0
+# Versi di tag harus sama dengan "version" di src-tauri/tauri.conf.json.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            args: --target universal-apple-darwin
+          - os: windows-latest
+            args: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - name: Build mediaremote-adapter (macOS Now Playing)
+        if: runner.os == 'macOS'
+        run: ./scripts/fetch-mediaremote.sh
+
+      - name: Cek versi tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          V=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          [ "v$V" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} != versi v$V di tauri.conf.json"; exit 1; }
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v__VERSION__
+          releaseName: Floating Lyric v__VERSION__
+          releaseBody: |
+            Unduh installer di bawah:
+            - macOS (Intel & Apple Silicon): file `.dmg`
+            - Windows: file `-setup.exe`
+
+            Pengguna lama akan mendapat tombol **⬆ Update** otomatis di overlay.
+            macOS: app belum ditandatangani Apple. Jika diblokir, klik kanan → Open,
+            atau jalankan `xattr -cr "/Applications/Floating Lyric.app"`.
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+          args: ${{ matrix.args }} --config {"bundle":{"createUpdaterArtifacts":true}}

@@ -222,10 +222,20 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         Some("CmdOrCtrl+Shift+E"),
     )?;
     let folder = MenuItem::with_id(app, "folder", "Buka folder lirik", true, None::<&str>)?;
+    let update = MenuItem::with_id(
+        app,
+        "update",
+        format!("Cek update (versi {})", app.package_info().version),
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Keluar", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&lock, &show, &sep1, &editor, &folder, &sep2, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[&lock, &show, &sep1, &editor, &folder, &update, &sep2, &quit],
+    )?;
 
     if let Ok(mut slot) = app.state::<AppState>().lock_item.lock() {
         *slot = Some(lock.clone());
@@ -245,6 +255,13 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             }
             "folder" => {
                 let _ = open_path(app.state::<AppState>().store.root());
+            }
+            "update" => {
+                // Overlay yang menjalankan pengecekan & menampilkan hasilnya.
+                if let Some(w) = app.get_webview_window(OVERLAY) {
+                    let _ = w.show();
+                }
+                let _ = app.emit("check-update", ());
             }
             "quit" => app.exit(0),
             _ => {}
@@ -302,6 +319,8 @@ fn setup_shortcuts(app: &tauri::App) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let root = app.path().app_data_dir()?.join("lyrics");
             let store = LyricStore::new(&root)?;
