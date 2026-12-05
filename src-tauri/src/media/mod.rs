@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod nowplaying;
 mod parse;
 #[cfg(windows)]
 mod smtc;
@@ -130,7 +131,7 @@ pub fn default_provider() -> Box<dyn MediaProvider> {
     }
     #[cfg(target_os = "macos")]
     {
-        Box::new(macos::AppleScriptProvider::new())
+        Box::new(macos::MacProvider::new())
     }
     #[cfg(target_os = "linux")]
     {
@@ -188,9 +189,11 @@ impl ChangeDetector {
 }
 
 /// Jalankan watcher di thread terpisah. `emit` dipanggil hanya saat ada perubahan.
-pub fn spawn_watcher<F>(mut provider: Box<dyn MediaProvider>, emit: F)
+/// `on_status` dipanggil saat pesan error provider berubah (`None` = normal lagi).
+pub fn spawn_watcher<F, S>(mut provider: Box<dyn MediaProvider>, emit: F, on_status: S)
 where
     F: Fn(Option<MediaPayload>) + Send + 'static,
+    S: Fn(Option<String>) + Send + 'static,
 {
     std::thread::Builder::new()
         .name("media-watcher".into())
@@ -198,19 +201,17 @@ where
             let mut detector = ChangeDetector::default();
             let mut last_err: Option<String> = None;
             loop {
-                let snap = match provider.poll() {
-                    Ok(s) => {
-                        last_err = None;
-                        s
-                    }
-                    Err(e) => {
-                        if last_err.as_deref() != Some(e.as_str()) {
-                            log::warn!("media provider error: {e}");
-                            last_err = Some(e);
-                        }
-                        None
-                    }
+                let (snap, err) = match provider.poll() {
+                    Ok(s) => (s, None),
+                    Err(e) => (None, Some(e)),
                 };
+                if err != last_err {
+                    if let Some(e) = &err {
+                        log::warn!("media provider error: {e}");
+                    }
+                    on_status(err.clone());
+                    last_err = err;
+                }
                 if let Some(payload) = detector.update(snap, now_ms()) {
                     emit(payload);
                 }

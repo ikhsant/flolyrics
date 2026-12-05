@@ -36,7 +36,24 @@ jobs:
           workspaces: src-tauri
 
       - run: npm ci
+
+      - name: Build mediaremote-adapter (macOS Now Playing)
+        if: runner.os == 'macOS'
+        run: ./scripts/fetch-mediaremote.sh
+
       - run: npx tauri build ${{ matrix.args }}
+
+      - name: Verifikasi isi .app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          APP="$(ls -d src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app | head -1)"
+          echo "App: $APP"
+          ls -la "$APP/Contents/Resources" "$APP/Contents/Frameworks"
+          plutil -p "$APP/Contents/Info.plist" | grep -E "NSAppleEventsUsageDescription|CFBundleIdentifier"
+          lipo -info "$APP/Contents/Frameworks/MediaRemoteAdapter.framework/MediaRemoteAdapter"
+          # Pastikan perl bisa memuat framework dari dalam bundle (output: JSON atau null)
+          /usr/bin/perl "$APP/Contents/Resources/mediaremote-adapter.pl" \
+            "$APP/Contents/Frameworks/MediaRemoteAdapter.framework" get --micros --no-artwork
 
       - uses: actions/upload-artifact@v4
         with:

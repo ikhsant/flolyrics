@@ -40,6 +40,7 @@ export interface TrackSettings {
 
 export const api = {
   getMediaState: () => invoke<MediaPayload | null>("get_media_state"),
+  getMediaError: () => invoke<string | null>("get_media_error"),
   lookupLyrics: (query: TrackQuery, forceOnline = false) =>
     invoke<LookupOutcome>("lookup_lyrics", { query, forceOnline }),
   searchOnline: (query: TrackQuery) => invoke<string | null>("search_online", { query }),
@@ -57,6 +58,8 @@ export const api = {
 export const events = {
   onMedia: (cb: (p: MediaPayload | null) => void): Promise<UnlistenFn> =>
     listen<MediaPayload | null>("media-update", (e) => cb(e.payload)),
+  onMediaStatus: (cb: (error: string | null) => void): Promise<UnlistenFn> =>
+    listen<string | null>("media-status", (e) => cb(e.payload)),
   onLyricsChanged: (cb: (q: TrackQuery) => void): Promise<UnlistenFn> =>
     listen<TrackQuery>("lyrics-changed", (e) => cb(e.payload)),
   onSettingsChanged: (cb: (q: TrackQuery, s: TrackSettings) => void): Promise<UnlistenFn> =>

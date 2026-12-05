@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "resources/macos/mediaremote-adapter.pl": "mediaremote-adapter.pl"
+    },
+    "macOS": {
+      "frameworks": ["resources/macos/MediaRemoteAdapter.framework"]
+    }
+  }
+}

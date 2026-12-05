@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 jobs:
@@ -35,6 +34,10 @@ jobs:
           workspaces: src-tauri
 
       - run: npm ci
+
+      - name: Build mediaremote-adapter (macOS)
+        if: runner.os == 'macOS'
+        run: ./scripts/fetch-mediaremote.sh
       - run: npm run typecheck
       - run: npm test
       - run: npm run build

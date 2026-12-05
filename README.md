@@ -13,7 +13,8 @@ OS Media Session (Windows SMTC / macOS Spotify+Music)
 
 - **Deteksi lagu otomatis**
   - Windows: System Media Transport Controls (Spotify, Chrome/Edge/YouTube, Windows Media Player, dll.).
-  - macOS: Spotify & Apple Music lewat AppleScript (lihat [Batasan](#batasan)).
+  - macOS: "Now Playing" sistem lewat [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter)
+    (YouTube di Chrome/Safari/Arc/Edge, Spotify, Music, dll., termasuk macOS 15.4+). Cadangan: AppleScript ke Spotify/Music.
   - Linux: `playerctl` (MPRIS), terutama untuk pengembangan.
 - **Pembersih judul**: membuang `(Official MV)`, `[Lyrics]`, `【MV】`, `(Remastered 2011)`, `feat./ft.`,
   `- Topic`, `VEVO`, `| Official Video`, memecah `Artis - Judul` dari YouTube, dan pola Jepang `ARTIS「JUDUL」`.
@@ -58,6 +59,12 @@ Prasyarat: [Rust](https://rustup.rs) stabil, Node.js 20+, dan
 [prasyarat Tauri](https://v2.tauri.app/start/prerequisites/) untuk OS Anda
 (Windows: WebView2 + MSVC Build Tools).
 
+Khusus macOS, build dulu adapter Now Playing (butuh `cmake` + Xcode Command Line Tools):
+
+```bash
+./scripts/fetch-mediaremote.sh   # hasil ke src-tauri/resources/macos/
+```
+
 ```bash
 npm install          # juga menyalin kamus romaji ke public/dict
 npm run tauri dev    # mode pengembangan
@@ -75,9 +82,11 @@ cd src-tauri && cargo clippy --all-targets -- -D warnings
 
 ## Batasan
 
-- **macOS 15.4+** membatasi akses "Now Playing" (MediaRemote) untuk app pihak ketiga. Versi ini memakai
-  AppleScript sehingga hanya **Spotify** dan **Apple Music** yang terbaca di macOS; YouTube di browser belum.
-  Saat pertama jalan, macOS akan meminta izin *Automation*.
+- **macOS 15.4+** membatasi akses "Now Playing" (MediaRemote) untuk app pihak ketiga. Floating Lyric memakai
+  mediaremote-adapter (memuat framework lewat `/usr/bin/perl`) sebagai jalan keluar. Jika Apple menutup celah ini,
+  app otomatis kembali ke AppleScript (hanya Spotify & Music, perlu izin *Automation*).
+- .dmg dari CI belum ditandatangani. Jika muncul peringatan, klik kanan → Open, atau jalankan
+  `xattr -cr "/Applications/Floating Lyric.app"`.
 - Posisi dari **browser** (YouTube) kadang tidak akurat atau 0. Pakai tombol / shortcut offset.
 - Always-on-top **tidak** tampil di atas game yang berjalan *exclusive fullscreen* (pakai *borderless windowed*).
 - Di Linux, transparansi butuh compositor.

@@ -20,6 +20,7 @@ struct AppState {
     store: LyricStore,
     client: lrclib::LrcLibClient,
     media: Mutex<Option<MediaPayload>>,
+    media_error: Mutex<Option<String>>,
     locked: Mutex<bool>,
     lock_item: Mutex<Option<CheckMenuItem<Wry>>>,
 }
@@ -35,6 +36,12 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 #[tauri::command]
 fn get_media_state(state: tauri::State<'_, AppState>) -> Option<MediaPayload> {
     state.media.lock().ok().and_then(|m| m.clone())
+}
+
+/// Pesan error terakhir dari pembaca media (mis. izin ditolak), `None` jika normal.
+#[tauri::command]
+fn get_media_error(state: tauri::State<'_, AppState>) -> Option<String> {
+    state.media_error.lock().ok().and_then(|m| m.clone())
 }
 
 #[tauri::command]
@@ -303,6 +310,7 @@ pub fn run() {
                 store,
                 client,
                 media: Mutex::new(None),
+                media_error: Mutex::new(None),
                 locked: Mutex::new(false),
                 lock_item: Mutex::new(None),
             });
@@ -311,16 +319,27 @@ pub fn run() {
             setup_shortcuts(app)?;
 
             let handle = app.handle().clone();
-            media::spawn_watcher(media::default_provider(), move |payload| {
-                if let Ok(mut m) = handle.state::<AppState>().media.lock() {
-                    *m = payload.clone();
-                }
-                let _ = handle.emit("media-update", payload);
-            });
+            let status_handle = app.handle().clone();
+            media::spawn_watcher(
+                media::default_provider(),
+                move |payload| {
+                    if let Ok(mut m) = handle.state::<AppState>().media.lock() {
+                        *m = payload.clone();
+                    }
+                    let _ = handle.emit("media-update", payload);
+                },
+                move |err| {
+                    if let Ok(mut m) = status_handle.state::<AppState>().media_error.lock() {
+                        *m = err.clone();
+                    }
+                    let _ = status_handle.emit("media-status", err);
+                },
+            );
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_media_state,
+            get_media_error,
             lookup_lyrics,
             search_online,
             save_custom_lyrics,

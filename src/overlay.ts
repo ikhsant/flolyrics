@@ -65,6 +65,9 @@ export function startOverlay(root: HTMLElement): void {
     japanese: false,
   };
   let lookupSeq = 0;
+  let mediaError: string | null = null;
+  const waitingText = () =>
+    mediaError ? `Menunggu lagu diputar…\n⚠ ${mediaError}` : "Menunggu lagu diputar…";
   let romajiSeq = 0;
 
   let fontScale = Number(localStorage.getItem(FONT_KEY) || "1") || 1;
@@ -171,7 +174,7 @@ export function startOverlay(root: HTMLElement): void {
       st.source = "";
       lookupSeq++;
       renderMeta();
-      showStatus("Menunggu lagu diputar…");
+      showStatus(waitingText());
       return;
     }
     clock.update(
@@ -242,6 +245,12 @@ export function startOverlay(root: HTMLElement): void {
   });
 
   void events.onMedia(onMedia);
+  const onMediaError = (err: string | null) => {
+    mediaError = err;
+    if (!st.media) showStatus(waitingText());
+  };
+  void events.onMediaStatus(onMediaError);
+  void api.getMediaError().then(onMediaError);
   void events.onLyricsChanged((q) => {
     if (st.query && sameQuery(q, st.query)) void loadLyrics(st.query);
   });
