@@ -1,10 +1,11 @@
 // Salin kamus kuromoji (untuk romaji) ke public/dict agar bisa dimuat lazy oleh WebView.
 import { cpSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const root = join(dirname(new URL(import.meta.url).pathname), "..");
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const target = join(root, "public", "dict");
 
 let src;
