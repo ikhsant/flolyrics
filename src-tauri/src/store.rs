@@ -115,6 +115,10 @@ pub struct TrackSettings {
 #[derive(Debug, Serialize, Deserialize)]
 struct NotFoundMarker {
     checked_at: u64,
+    /// Versi app saat penanda dibuat. Setelah update, pencarian dicoba lagi
+    /// karena cara mencarinya mungkin sudah lebih baik.
+    #[serde(default)]
+    app_version: String,
     artist: String,
     title: String,
 }
@@ -313,6 +317,9 @@ impl LyricStore {
     fn notfound_remaining(&self, q: &TrackQuery, now: u64) -> Option<u64> {
         let raw = fs::read_to_string(self.notfound_path(q)).ok()?;
         let m: NotFoundMarker = serde_json::from_str(&raw).ok()?;
+        if m.app_version != env!("CARGO_PKG_VERSION") {
+            return None;
+        }
         let expires = m.checked_at.saturating_add(NOT_FOUND_TTL_SECS);
         (now < expires).then(|| expires - now)
     }
@@ -320,6 +327,7 @@ impl LyricStore {
     fn write_notfound(&self, q: &TrackQuery, now: u64) -> io::Result<()> {
         let m = NotFoundMarker {
             checked_at: now,
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
             artist: q.artist.clone(),
             title: q.title.clone(),
         };
@@ -409,6 +417,30 @@ impl LyricStore {
                 })
             }
         }
+    }
+
+    /// Simpan lirik yang dipilih pengguna dari hasil pencarian manual sebagai versi
+    /// online (cache) lagu ini. Durasi dicatat memakai durasi lagu yang diputar agar
+    /// cocok walau durasi di LRCLIB berbeda. Lirik custom tetap diprioritaskan.
+    pub fn save_chosen(&self, q: &TrackQuery, text: &str) -> io::Result<LyricsResult> {
+        let fetched = FetchedLyrics {
+            duration_secs: q.duration_secs(),
+            ..Default::default()
+        };
+        let path = self.write_cache(q, &fetched, text)?;
+        let _ = fs::remove_file(self.notfound_path(q));
+        if let Some(local) = self
+            .lookup_local(q)
+            .filter(|r| r.source == LyricSource::Custom)
+        {
+            return Ok(local);
+        }
+        Ok(LyricsResult {
+            source: LyricSource::Cache,
+            text: fs::read_to_string(&path).unwrap_or_else(|_| text.to_string()),
+            path: path.to_string_lossy().into_owned(),
+            has_online_version: true,
+        })
     }
 
     /// Simpan lirik custom (hasil editor). Tidak menyentuh cache.
@@ -713,6 +745,40 @@ mod tests {
         }));
         let r = found(store.lookup_at(&q2, &inst, false, 0).await.unwrap());
         assert!(r.text.contains("Instrumental"));
+    }
+
+    #[tokio::test]
+    async fn chosen_lyrics_replace_notfound_and_match_duration() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LyricStore::new(dir.path()).unwrap();
+        let query = q(Some(292_000));
+        let none = MockFetcher::new(None);
+        assert!(matches!(
+            store.lookup_at(&query, &none, false, 0).await.unwrap(),
+            LookupOutcome::NotFound { .. }
+        ));
+        // Pengguna memilih lirik versi album (durasi LRCLIB 267 dtk) secara manual.
+        let r = store.save_chosen(&query, "[00:10.00]dipilih").unwrap();
+        assert_eq!(r.source, LyricSource::Cache);
+        let r = found(store.lookup_at(&query, &none, false, 0).await.unwrap());
+        assert!(r.text.contains("dipilih"));
+        assert_eq!(none.calls(), 1);
+
+        // Custom tetap menang.
+        store.save_custom(&query, "[00:01.00]custom").unwrap();
+        let r = store.save_chosen(&query, "[00:10.00]lagi").unwrap();
+        assert_eq!(r.source, LyricSource::Custom);
+    }
+
+    #[test]
+    fn notfound_marker_from_older_version_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LyricStore::new(dir.path()).unwrap();
+        store.write_notfound(&q(None), 100).unwrap();
+        assert!(store.notfound_remaining(&q(None), 100).is_some());
+        let old = r#"{"checked_at":100,"artist":"YOASOBI","title":"Idol"}"#;
+        fs::write(store.notfound_path(&q(None)), old).unwrap();
+        assert!(store.notfound_remaining(&q(None), 100).is_none());
     }
 
     #[test]

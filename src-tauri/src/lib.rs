@@ -121,6 +121,45 @@ async fn search_online(
         .and_then(|f| f.best_text()))
 }
 
+/// Pencarian manual: daftar hasil LRCLIB yang bisa dipilih pengguna.
+#[tauri::command]
+async fn search_candidates(
+    state: tauri::State<'_, AppState>,
+    artist: String,
+    title: String,
+    duration_ms: Option<u64>,
+) -> CmdResult<Vec<lrclib::SearchCandidate>> {
+    state
+        .client
+        .search_candidates(&artist, &title, duration_ms)
+        .await
+}
+
+/// Pakai lirik hasil pencarian manual untuk lagu `query` (disimpan sebagai versi online).
+#[tauri::command]
+fn use_online_lyrics(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    query: TrackQuery,
+    text: String,
+) -> CmdResult<store::LyricsResult> {
+    let r = state.store.save_chosen(&query, &text).map_err(err)?;
+    let _ = app.emit("lyrics-changed", &query);
+    Ok(r)
+}
+
+/// Buka editor dan langsung tampilkan pencarian lirik untuk lagu yang diputar.
+#[tauri::command]
+fn open_search(app: AppHandle) -> CmdResult<()> {
+    if app.get_webview_window(EDITOR).is_some() {
+        show_editor(&app)?;
+        let _ = app.emit_to(EDITOR, "open-search", ());
+        Ok(())
+    } else {
+        build_editor(&app, "index.html#editor-search")
+    }
+}
+
 #[tauri::command]
 fn save_custom_lyrics(
     app: AppHandle,
@@ -274,7 +313,11 @@ fn show_editor(app: &AppHandle) -> CmdResult<()> {
         w.set_focus().map_err(err)?;
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, EDITOR, WebviewUrl::App("index.html#editor".into()))
+    build_editor(app, "index.html#editor")
+}
+
+fn build_editor(app: &AppHandle, url: &str) -> CmdResult<()> {
+    WebviewWindowBuilder::new(app, EDITOR, WebviewUrl::App(url.into()))
         .title("Floating Lyric — Editor")
         .inner_size(760.0, 680.0)
         .min_inner_size(520.0, 420.0)
@@ -524,6 +567,9 @@ pub fn run() {
             get_media_error,
             lookup_lyrics,
             search_online,
+            search_candidates,
+            use_online_lyrics,
+            open_search,
             save_custom_lyrics,
             delete_custom_lyrics,
             get_track_settings,
