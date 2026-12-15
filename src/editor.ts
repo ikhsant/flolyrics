@@ -1,9 +1,14 @@
 // Mode Editor: tempel lirik, tap untuk sync waktu, simpan ke folder custom/.
-import { api, events, sameQuery, type MediaPayload, type TrackQuery } from "./api";
+import { api, events, sameQuery, type MediaPayload, type SearchCandidate, type TrackQuery } from "./api";
 import { PlaybackClock } from "./clock";
 import { formatTimeTag, linesForTapSync, parseLrc, serializeLrc, setOffsetTag, stripTimestamps, type LrcLine } from "./lrc";
 
-export function startEditor(root: HTMLElement): void {
+function fmtDuration(secs: number | null): string {
+  if (secs == null) return "?:??";
+  return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+}
+
+export function startEditor(root: HTMLElement, autoSearch = false): void {
   document.body.classList.add("editor-mode");
   root.innerHTML = `
     <div class="editor">
@@ -23,8 +28,16 @@ export function startEditor(root: HTMLElement): void {
       <section class="row">
         <label>Artis <input name="artist" /></label>
         <label>Judul <input name="title" /></label>
-        <button data-act="search" title="Cari di LRCLIB dengan artis/judul di atas (tidak menyimpan)">Cari online</button>
+        <button data-act="search" class="primary" title="Cari di LRCLIB dengan artis dan/atau judul di atas, lalu pilih dari daftar">🔍 Cari</button>
       </section>
+      <div class="results hidden">
+        <div class="results-head">
+          <span class="results-info"></span>
+          <span class="spacer"></span>
+          <button data-act="closeresults" title="Tutup daftar">✕</button>
+        </div>
+        <ul class="results-list"></ul>
+      </div>
       <div class="hint">File disimpan sebagai <code class="key"></code> di folder <b>custom</b>. Lirik custom selalu diprioritaskan dan tidak pernah ditimpa otomatis.</div>
 
       <section class="row">
@@ -74,6 +87,11 @@ export function startEditor(root: HTMLElement): void {
   const tapBox = $<HTMLDivElement>(".tapsync");
   const tapList = $<HTMLOListElement>(".tap-lines");
   const msg = $<HTMLElement>(".msg");
+  const resultsBox = $<HTMLDivElement>(".results");
+  const resultsInfo = $<HTMLSpanElement>(".results-info");
+  const resultsList = $<HTMLUListElement>(".results-list");
+  let candidates: SearchCandidate[] = [];
+  let searchSeq = 0;
 
   const clock = new PlaybackClock();
   let media: MediaPayload | null = null;
@@ -101,6 +119,100 @@ export function startEditor(root: HTMLElement): void {
     banner.classList.toggle("hidden", !target || sameQuery(target, media.query));
   }
 
+  function renderResults() {
+    resultsList.innerHTML = "";
+    candidates.forEach((c, i) => {
+      const li = document.createElement("li");
+      const info = document.createElement("div");
+      info.className = "cand-info";
+      const name = document.createElement("div");
+      name.className = "cand-name";
+      name.textContent = `${c.artistName} — ${c.trackName}`;
+      const meta = document.createElement("div");
+      meta.className = "cand-meta";
+      const tags = [
+        c.albumName,
+        fmtDuration(c.durationSecs),
+        c.instrumental ? "instrumental" : c.synced ? "tersinkron" : "teks biasa",
+      ].filter(Boolean);
+      meta.textContent = tags.join(" · ");
+      if (c.durationMatch) {
+        const ok = document.createElement("span");
+        ok.className = "cand-ok";
+        ok.textContent = " ✓ durasi cocok";
+        meta.appendChild(ok);
+      }
+      const preview = document.createElement("div");
+      preview.className = "cand-preview";
+      preview.textContent = stripTimestamps(c.text).split("\n").filter((l) => l.trim()).slice(0, 2).join(" / ");
+      info.append(name, meta, preview);
+      const view = document.createElement("button");
+      view.dataset.act = "viewcand";
+      view.dataset.idx = String(i);
+      view.textContent = "Lihat";
+      view.title = "Tampilkan di kotak teks untuk diedit (belum dipakai)";
+      const use = document.createElement("button");
+      use.dataset.act = "usecand";
+      use.dataset.idx = String(i);
+      use.className = "primary";
+      use.textContent = "Pakai";
+      use.title = "Pakai lirik ini untuk lagu yang sedang diedit";
+      li.append(info, view, use);
+      resultsList.appendChild(li);
+    });
+  }
+
+  async function runSearch() {
+    const artist = inArtist.value.trim();
+    const title = inTitle.value.trim();
+    if (!artist && !title) return say("Isi artis atau judul dulu.", "err");
+    const seq = ++searchSeq;
+    resultsBox.classList.remove("hidden");
+    resultsInfo.textContent = "Mencari di LRCLIB…";
+    resultsList.innerHTML = "";
+    say("");
+    try {
+      const res = await api.searchCandidates(artist, title, target?.durationMs ?? media?.query.durationMs ?? null);
+      if (seq !== searchSeq) return;
+      candidates = res;
+      const dur = target?.durationMs ?? media?.query.durationMs;
+      resultsInfo.textContent = res.length
+        ? `${res.length} hasil. Lagu yang diputar: ${dur ? fmtDuration(Math.round(dur / 1000)) : "durasi tidak diketahui"}.`
+        : "Tidak ada hasil. Coba kata kunci lain (mis. hanya judul, atau nama artis dalam huruf latin).";
+      renderResults();
+    } catch (e) {
+      if (seq !== searchSeq) return;
+      resultsInfo.textContent = `Gagal mencari: ${String(e)}`;
+    }
+  }
+
+  async function useCandidate(c: SearchCandidate) {
+    if (!target) {
+      textarea.value = c.text;
+      return say("Tidak ada lagu yang diputar. Lirik ditaruh di kotak teks, isi artis/judul lalu klik Simpan.", "err");
+    }
+    try {
+      const r = await api.useOnlineLyrics(target, c.text);
+      textarea.value = r.text;
+      inOffset.value = String(parseLrc(r.text).offsetMs);
+      sourceEl.textContent = `Sumber: ${r.source}${r.source === "custom" ? " (editan Anda)" : ""} — ${r.path}`;
+      say(
+        r.source === "custom"
+          ? "Disimpan sebagai versi online, tapi lagu ini punya lirik custom yang tetap dipakai. Klik 'Reset ke versi online' untuk memakai pilihan ini."
+          : `Dipakai: ${c.artistName} — ${c.trackName}. Jika timing meleset, geser dengan −0.5s / +0.5s di overlay.`,
+        "ok",
+      );
+    } catch (e) {
+      say(`Gagal memakai lirik: ${String(e)}`, "err");
+    }
+  }
+
+  async function openSearchForCurrent() {
+    if (media && (!target || !sameQuery(target, media.query))) await loadTarget(media.query);
+    inTitle.focus();
+    await runSearch();
+  }
+
   async function loadTarget(q: TrackQuery) {
     target = q;
     inArtist.value = q.artist;
@@ -120,7 +232,7 @@ export function startEditor(root: HTMLElement): void {
         textarea.value = "";
         inOffset.value = "0";
         sourceEl.textContent = "Belum ada lirik untuk lagu ini.";
-        say("Tempel lirik lalu gunakan tap-sync, atau coba 'Cari online' dengan judul lain.");
+        say("Tempel lirik lalu gunakan tap-sync, atau klik 🔍 Cari untuk memilih dari daftar LRCLIB.");
       }
     } catch (e) {
       say(`Gagal memuat: ${String(e)}`, "err");
@@ -233,25 +345,24 @@ export function startEditor(root: HTMLElement): void {
       case "follow":
         if (media) await loadTarget(media.query);
         break;
-      case "search": {
-        const q: TrackQuery = {
-          artist: inArtist.value.trim(),
-          title: inTitle.value.trim(),
-          durationMs: target?.durationMs ?? media?.query.durationMs ?? null,
-        };
-        if (!q.title) return say("Isi judul dulu.", "err");
-        say("Mencari di LRCLIB…");
-        try {
-          const text = await api.searchOnline(q);
-          if (text) {
-            textarea.value = text;
-            say("Ditemukan. Periksa lalu klik Simpan untuk menyimpan ke custom.", "ok");
-          } else {
-            say("Tidak ditemukan di LRCLIB.", "err");
-          }
-        } catch (e) {
-          say(`Gagal mencari: ${String(e)}`, "err");
+      case "search":
+        await runSearch();
+        break;
+      case "closeresults":
+        searchSeq++;
+        resultsBox.classList.add("hidden");
+        break;
+      case "viewcand": {
+        const c = candidates[Number(btn.dataset.idx)];
+        if (c) {
+          textarea.value = c.text;
+          say("Lirik ditampilkan di kotak teks. Klik 'Pakai' untuk memakainya, atau edit lalu Simpan sebagai custom.");
         }
+        break;
+      }
+      case "usecand": {
+        const c = candidates[Number(btn.dataset.idx)];
+        if (c) await useCandidate(c);
         break;
       }
       case "strip":
@@ -303,9 +414,19 @@ export function startEditor(root: HTMLElement): void {
   });
 
   void events.onMedia(onMedia);
-  void api.getMediaState().then((p) => {
+  void events.onOpenSearch(() => void openSearchForCurrent());
+  void api.getMediaState().then(async (p) => {
     if (!media) onMedia(p);
+    if (autoSearch) await openSearchForCurrent();
   });
+  for (const input of [inArtist, inTitle]) {
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        void runSearch();
+      }
+    });
+  }
   renderNow();
   requestAnimationFrame(tickPos);
 }

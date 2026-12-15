@@ -49,6 +49,7 @@ export function startOverlay(root: HTMLElement): void {
         <button data-act="smaller" title="Perkecil teks">A−</button>
         <button data-act="bigger" title="Perbesar teks">A+</button>
         <button data-act="refresh" title="Cari ulang lirik online">⟳</button>
+        <button data-act="search" title="Cari lirik manual (artis / judul) lalu pilih dari daftar">🔍</button>
         <button data-act="editor" title="Editor lirik (Ctrl+Shift+E)">✎</button>
         <button data-act="update" class="update hidden" title="Pasang versi baru lalu restart">⬆ Update</button>
         <button data-act="lock" title="Kunci (click-through). Buka kunci: Ctrl+Shift+L atau menu tray">🔒</button>
@@ -221,7 +222,7 @@ export function startOverlay(root: HTMLElement): void {
         else st.lastIndex = -2;
       } else {
         const days = Math.ceil(res.retryAfterSecs / 86400);
-        showStatus(`Lirik tidak ditemukan. Tambahkan lewat editor (✎). Cek online lagi dalam ${days} hari.`);
+        showStatus(`Lirik tidak ditemukan otomatis. Klik 🔍 untuk cari manual, atau ✎ untuk menulis sendiri. Cek online lagi dalam ${days} hari.`);
       }
     } catch (e) {
       if (seq !== lookupSeq) return;
@@ -301,6 +302,9 @@ export function startOverlay(root: HTMLElement): void {
         break;
       case "refresh":
         if (st.query) await loadLyrics(st.query, true);
+        break;
+      case "search":
+        await api.openSearch().catch(console.error);
         break;
       case "editor":
         await api.openEditor().catch(console.error);

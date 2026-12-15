@@ -38,6 +38,19 @@ export interface TrackSettings {
   romaji?: boolean | null;
 }
 
+export interface SearchCandidate {
+  id: number;
+  trackName: string;
+  artistName: string;
+  albumName: string;
+  durationSecs: number | null;
+  synced: boolean;
+  instrumental: boolean;
+  text: string;
+  /** Durasi dekat dengan lagu yang diputar (≤ 10 detik). */
+  durationMatch: boolean;
+}
+
 export type RomajiMode = "off" | "below" | "only";
 
 export const api = {
@@ -48,6 +61,10 @@ export const api = {
   lookupLyrics: (query: TrackQuery, forceOnline = false) =>
     invoke<LookupOutcome>("lookup_lyrics", { query, forceOnline }),
   searchOnline: (query: TrackQuery) => invoke<string | null>("search_online", { query }),
+  searchCandidates: (artist: string, title: string, durationMs?: number | null) =>
+    invoke<SearchCandidate[]>("search_candidates", { artist, title, durationMs: durationMs ?? null }),
+  useOnlineLyrics: (query: TrackQuery, text: string) => invoke<LyricsResult>("use_online_lyrics", { query, text }),
+  openSearch: () => invoke<void>("open_search"),
   saveCustomLyrics: (query: TrackQuery, text: string) => invoke<string>("save_custom_lyrics", { query, text }),
   deleteCustomLyrics: (query: TrackQuery) => invoke<boolean>("delete_custom_lyrics", { query }),
   getTrackSettings: (query: TrackQuery) => invoke<TrackSettings>("get_track_settings", { query }),
@@ -72,6 +89,7 @@ export const events = {
     listen<[TrackQuery, TrackSettings]>("settings-changed", (e) => cb(e.payload[0], e.payload[1])),
   onLockChanged: (cb: (locked: boolean) => void): Promise<UnlistenFn> =>
     listen<boolean>("lock-changed", (e) => cb(e.payload)),
+  onOpenSearch: (cb: () => void): Promise<UnlistenFn> => listen("open-search", () => cb()),
   onOffsetNudge: (cb: (deltaMs: number) => void): Promise<UnlistenFn> =>
     listen<number>("offset-nudge", (e) => cb(e.payload)),
 };
